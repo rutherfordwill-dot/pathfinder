@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Queueing Theory Simulator for Healthcare</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .box-item {
+            aspect-ratio: 1 / 1;
+            width: 100%;
+            border-radius: 0.25rem;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+            transition: background-color 0.1s ease;
+        }
+        .queue-item { 
+            animation: popIn 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; 
+        }
+        @keyframes popIn {
+            0% { transform: scale(0.5); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .utilization-bar { transition: width 0.3s ease, background-color 0.3s ease; }
+        
+        .queue-scroll::-webkit-scrollbar { width: 8px; }
+        .queue-scroll::-webkit-scrollbar-track { background: #fef2f2; border-radius: 4px; }
+        .queue-scroll::-webkit-scrollbar-thumb { background: #ef4444; border-radius: 4px; }
+        
+        /* Danger zone marker for teaching */
+        .danger-marker {
+            position: absolute;
+            left: 85%;
+            top: -4px;
+            bottom: -4px;
+            width: 2px;
+            background-color: #ef4444;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans p-4 md:p-8 min-h-screen">
+    <div class="max-w-7xl mx-auto space-y-6">
+        
+        <header class="text-center space-y-2">
+            <h1 class="text-3xl font-bold text-slate-900">Healthcare Queueing Theory: Little's Law & Kingman's Formula</h1>
+            <p class="text-slate-600 max-w-2xl mx-auto">Explore patient flow dynamics, bottlenecks, and why systems gridlock as utilization crosses the 85% danger zone.</p>
+        </header>
+
+        <!-- CLINICAL THOUGHT EXPERIMENT BANNER -->
+        <div class="bg-blue-50 border border-blue-200 p-5 rounded-xl text-blue-900 space-y-3 shadow-sm">
+            <h3 class="font-bold text-base flex items-center gap-2">💡 Clinical Thought Experiment: Scale & Variability</h3>
+            <p class="text-sm text-blue-800">Before testing the tool, consider how flow dynamics differ across various healthcare levels:</p>
+            <ul class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+                <li class="bg-white p-3 rounded-lg border border-blue-100 shadow-xs">
+                    <strong class="block text-blue-900 mb-1">🏥 Entire Hospital</strong>
+                    <span class="text-slate-600 text-xs">Bed occupancy, emergency admissions surges, and discharge bottlenecks.</span>
+                </li>
+                <li class="bg-white p-3 rounded-lg border border-blue-100 shadow-xs">
+                    <strong class="block text-blue-900 mb-1">🛏️ Single Ward</strong>
+                    <span class="text-slate-600 text-xs">Medical/surgical turnarounds, staffing rosters, and patient boarding limits.</span>
+                </li>
+                <li class="bg-white p-3 rounded-lg border border-blue-100 shadow-xs">
+                    <strong class="block text-blue-900 mb-1">📋 Referral Pathway</strong>
+                    <span class="text-slate-600 text-xs">Outpatient clinics, specialist booking queues, and diagnostic wait times.</span>
+                </li>
+            </ul>
+        </div>
+
+        <div class="flex flex-col lg:flex-row gap-6">
+            
+            <!-- LEFT PANEL: Controls & Visual Simulator -->
+            <div class="flex-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col">
+                
+                <div class="flex items-center justify-between border-b pb-4 mb-4">
+                    <h2 class="text-xl font-semibold">Simulator Controls</h2>
+                    <button id="toggleBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium shadow-sm transition-colors">
+                        ▶ Start Simulation
+                    </button>
+                </div>
+
+                <!-- Sliders & Unit Selector -->
+                <div class="space-y-5 mb-6 bg-slate-50 p-4 rounded-lg">
+                    
+                    <!-- UNIT SELECTOR -->
+                    <div class="flex items-center justify-between bg-white p-3 rounded border border-slate-200 shadow-sm">
+                        <label class="font-bold text-sm text-slate-700">Time / Context Scale:</label>
+                        <select id="unitScale" class="border border-slate-300 rounded px-3 py-1.5 text-sm bg-slate-50 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <option value="sec">Seconds (Fast Simulation)</option>
+                            <option value="hours">Hours (Ward / Clinic Flow)</option>
+                            <option value="days">Days (Hospital Bed Occupancy)</option>
+                        </select>
+                    </div>
+
+                    <div class="bg-white p-3 rounded border border-slate-200 shadow-sm mb-2">
+                        <div class="flex justify-between text-sm font-bold mb-1">
+                            <span>System Utilization ($\rho$)</span>
+                            <span id="derivedUtilizationText">0%</span>
+                        </div>
+                        <div class="w-full bg-slate-200 rounded-full h-2.5 relative">
+                            <div id="utilizationBar" class="utilization-bar h-2.5 rounded-full bg-blue-500" style="width: 0%"></div>
+                            <div class="danger-marker" title="Danger Zone (85%+) - Queues grow exponentially here"></div>
+                        </div>
+                        <div class="flex justify-between mt-2">
+                            <p class="text-xs text-slate-500 font-mono">Capacity: 20 simultaneous units/beds</p>
+                            <p class="text-xs text-red-500 font-bold">85% Danger Zone</p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between mb-1">
+                            <label class="font-medium text-sm" id="arrivalLabel">Arrival Rate (Rate - items/sec)</label>
+                            <span id="arrivalRateVal" class="font-bold text-blue-600">8 items/sec</span>
+                        </div>
+                        <input type="range" id="arrivalRate" min="1" max="25" step="0.5" value="8" class="w-full h-2 bg-blue-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between mb-1">
+                            <label class="font-medium text-sm" id="serviceLabel">Service Time ($S$ - seconds/item)</label>
+                            <span id="serviceTimeVal" class="font-bold text-emerald-600">2.0 sec</span>
+                        </div>
+                        <input type="range" id="serviceTime" min="0.5" max="5.0" step="0.1" value="2.0" class="w-full h-2 bg-emerald-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+                    
+                    <div>
+                        <div class="flex justify-between mb-1">
+                            <label class="font-medium text-sm">Variability (Randomness)</label>
+                            <span id="variabilityVal" class="font-bold text-orange-500">High (1.0)</span>
+                        </div>
+                        <input type="range" id="variability" min="0.0" max="1.0" step="0.1" value="1.0" class="w-full h-2 bg-orange-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- Visuals Area -->
+                <div class="flex-1 flex flex-col gap-4">
+                    
+                    <!-- TIME DIAL -->
+                    <div id="timeDialContainer" class="bg-slate-900 p-5 rounded-lg text-center border-b-4 border-emerald-500 transition-all duration-300">
+                        <div class="text-slate-400 text-sm font-bold uppercase tracking-wider mb-1">Total Time Through System</div>
+                        <div class="text-5xl font-black font-mono text-white transition-colors" id="timeThroughSystem">0.0s</div>
+                        <div class="text-slate-500 text-xs mt-2 font-mono" id="timeDialSub">Service Time + Queue Wait Time</div>
+                    </div>
+
+                    <div class="flex gap-4 items-stretch mt-2 h-[350px]">
+                        <!-- Engine Area: 5 wide, 4 high -->
+                        <div class="flex-1 bg-emerald-50 p-4 rounded-lg border border-emerald-200 flex flex-col">
+                            <div class="flex justify-between items-center mb-3">
+                                <span class="font-semibold text-emerald-800 text-sm">Active Capacity / Beds (5x4)</span>
+                                <span class="text-xs bg-emerald-200 text-emerald-900 px-2 py-1 rounded-full font-bold shadow-sm" id="processingCount">0 / 20</span>
+                            </div>
+                            <div id="processingGrid" class="grid grid-cols-5 gap-2 content-start flex-1 bg-white p-3 rounded-md border border-emerald-100">
+                                <!-- Generated by JS -->
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col justify-center text-slate-300 font-black text-2xl rotate-90 lg:rotate-0 lg:text-3xl">➡</div>
+
+                        <!-- Queue Area: 4 wide, vertically stacked -->
+                        <div class="w-1/3 bg-red-50 p-4 rounded-lg border border-red-200 flex flex-col">
+                            <div class="flex flex-col justify-between items-center mb-3 gap-2">
+                                <span class="font-semibold text-red-800 text-sm text-center">Waiting List / Backlog</span>
+                                <span class="text-xs bg-red-200 text-red-900 px-2 py-1 rounded-full font-bold shadow-sm" id="queueCount">0 Items</span>
+                            </div>
+                            <!-- Fixed height, scrolling container -->
+                            <div id="queueContainer" class="grid grid-cols-4 gap-2 content-start flex-1 queue-scroll overflow-y-auto bg-white p-3 border border-red-100 rounded-md">
+                                <!-- Queue blocks will appear here smoothly -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT PANEL: Math & Graph -->
+            <div class="flex-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col sticky top-6 self-start">
+                <h2 class="text-xl font-semibold mb-4">The Teaching Math</h2>
+                
+                <div class="space-y-4 mb-6">
+                    <!-- Little's Law Box -->
+                    <div class="bg-slate-800 text-blue-400 p-4 rounded-lg font-mono text-sm shadow-inner relative">
+                        <div class="flex justify-between items-start mb-1">
+                            <strong class="text-white text-base">Little's Law</strong>
+                            <a href="https://en.wikipedia.org/wiki/Little%27s_law" target="_blank" class="text-xs bg-blue-600 hover:bg-blue-500 text-white px-2 py-1 rounded transition-colors no-underline font-sans font-medium">More Info ↗</a>
+                        </div>
+                        <div class="text-lg text-blue-300 font-bold mb-1">Patients in System = Arrival Rate × Time</div>
+                        <span class="text-slate-300 text-xs block">
+                            If patients arrive faster than they leave, the total backlog in the system must grow.
+                        </span>
+                    </div>
+
+                    <!-- Simplified Kingman (VUT) Equation Box -->
+                    <div class="bg-slate-800 text-green-400 p-4 rounded-lg font-mono text-sm shadow-inner text-center relative">
+                        <div class="flex justify-between items-start mb-2">
+                            <strong class="text-white text-left text-base">Kingman's Formula (The VUT Equation)</strong>
+                            <a href="https://en.wikipedia.org/wiki/Kingman%27s_formula" target="_blank" class="text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-1 rounded transition-colors no-underline font-sans font-medium">More Info ↗</a>
+                        </div>
+                        <span class="text-lg">Wait Time ≈ <span class="text-orange-400">V</span> × <span class="text-blue-400">U</span> × <span class="text-emerald-400">T</span></span><br><br>
+                        <span class="text-slate-300 text-xs text-left block">
+                            Wait ≈ [ <span class="text-orange-400 font-bold">Variability</span> ] × [ <span class="text-blue-400 font-bold">Utilization / (1 - Utilization)</span> ] × <span class="text-emerald-400 font-bold">Service Time</span>
+                        </span>
+                    </div>
+                </div>
+
+                <div class="flex-1 relative min-h-[350px]">
+                    <canvas id="kingmanChart"></canvas>
+                </div>
+                
+                <div class="mt-4 p-4 bg-red-50 text-red-900 rounded-lg text-sm border border-red-100">
+                    <strong>The Danger Zone:</strong> Because of the math <code>U / (1 - U)</code>, as Utilization ($U$) approaches 100%, the denominator approaches zero. This forces the wait time to multiply exponentially toward infinity.
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        const toggleBtn = document.getElementById('toggleBtn');
+        const unitScale = document.getElementById('unitScale');
+        const arrivalRateInput = document.getElementById('arrivalRate');
+        const serviceTimeInput = document.getElementById('serviceTime');
+        const variabilityInput = document.getElementById('variability');
+        
+        const arrivalLabel = document.getElementById('arrivalLabel');
+        const serviceLabel = document.getElementById('serviceLabel');
+        const arrivalRateVal = document.getElementById('arrivalRateVal');
+        const serviceTimeVal = document.getElementById('serviceTimeVal');
+        const variabilityVal = document.getElementById('variabilityVal');
+        
+        const derivedUtilizationText = document.getElementById('derivedUtilizationText');
+        const utilizationBar = document.getElementById('utilizationBar');
+        
+        const processingGrid = document.getElementById('processingGrid');
+        const queueContainer = document.getElementById('queueContainer');
+        const processingCountLabel = document.getElementById('processingCount');
+        const queueCountLabel = document.getElementById('queueCount');
+
+        const timeDialContainer = document.getElementById('timeDialContainer');
+        const timeThroughSystemDisplay = document.getElementById('timeThroughSystem');
+        const timeDialSub = document.getElementById('timeDialSub');
+
+        let isRunning = false;
+        const capacity = 20; 
+        let processingItems = []; 
+        let queueLength = 0;
+        let animationFrameId;
+        let lastTick = performance.now();
+        let timeUntilNextArrival = 0;
+        
+        const colors = ['bg-blue-400', 'bg-indigo-400', 'bg-purple-400', 'bg-pink-400', 'bg-orange-400', 'bg-yellow-400'];
+
+        for (let i = 0; i < capacity; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'box-item bg-slate-100';
+            cell.id = `cell-${i}`;
+            processingGrid.appendChild(cell);
+        }
+
+        const ctx = document.getElementById('kingmanChart').getContext('2d');
+        const kingmanChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                datasets: [
+                    {
+                        label: 'Theoretical Wait Time',
+                        data: [],
+                        borderColor: '#10b981',
+                        borderWidth: 2,
+                        fill: true,
+                        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                        pointRadius: 0,
+                        tension: 0.3
+                    },
+                    {
+                        label: 'Current Setup',
+                        data: [],
+                        backgroundColor: '#ef4444',
+                        borderColor: '#ef4444',
+                        pointRadius: 6,
+                        pointHoverRadius: 8,
+                        type: 'scatter'
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: {
+                        type: 'linear',
+                        title: { display: true, text: 'Utilization (%)', font: { weight: 'bold' } },
+                        min: 0,
+                        max: 99
+                    },
+                    y: {
+                        title: { display: true, text: 'Queue Wait Time', font: { weight: 'bold' } },
+                        min: 0,
+                        beginAtZero: true
+                    }
+                },
+                plugins: { tooltip: { enabled: false } }
+            }
+        });
+
+        function calculateUtilization() {
+            const lambda = parseFloat(arrivalRateInput.value);
+            const serviceT = parseFloat(serviceTimeInput.value);
+            return (lambda * serviceT) / capacity;
+        }
+
+        function updateUIAndChart() {
+            const lambda = parseFloat(arrivalRateInput.value);
+            const serviceT = parseFloat(serviceTimeInput.value);
+            const v = parseFloat(variabilityInput.value);
+            const unit = unitScale.value;
+
+            let unitLabel = 'items/sec';
+            let timeUnitLabel = 'sec';
+            if (unit === 'hours') {
+                unitLabel = 'patients/hr';
+                timeUnitLabel = 'hrs';
+            } else if (unit === 'days') {
+                unitLabel = 'patients/day';
+                timeUnitLabel = 'days';
+            }
+
+            arrivalLabel.innerHTML = `Arrival Rate (Rate - ${unitLabel})`;
+            serviceLabel.innerHTML = `Service Time ($S$ - ${timeUnitLabel}/patient)`;
+            
+            arrivalRateVal.textContent = `${lambda.toFixed(1)} ${unitLabel}`;
+            serviceTimeVal.textContent = `${serviceT.toFixed(1)} ${timeUnitLabel}`;
+            variabilityVal.textContent = `${v.toFixed(1)}`;
+
+            const util = calculateUtilization();
+            const utilPercent = Math.min(util * 100, 150); 
+            
+            derivedUtilizationText.textContent = `${(util * 100).toFixed(1)}%`;
+            utilizationBar.style.width = `${Math.min(utilPercent, 100)}%`;
+            
+            if (utilPercent < 85) utilizationBar.className = "utilization-bar h-2.5 rounded-full bg-emerald-500";
+            else if (utilPercent < 98) utilizationBar.className = "utilization-bar h-2.5 rounded-full bg-orange-500";
+            else utilizationBar.className = "utilization-bar h-2.5 rounded-full bg-red-600";
+
+            // Y-axis scale capped at 3x the service time
+            const yMax = serviceT * 3;
+            kingmanChart.options.scales.y.max = yMax;
+            kingmanChart.options.scales.y.title.text = `Queue Wait Time (${timeUnitLabel})`;
+
+            const exponent = Math.sqrt(2 * (capacity + 1)) - 1; 
+            const curveData = [];
+            
+            for (let i = 0; i <= 99; i++) {
+                const rho = i / 100;
+                let wait = 0;
+                if (rho > 0 && rho <= 0.98) {
+                    wait = v * (Math.pow(rho, exponent) / (capacity * (1 - rho))) * serviceT;
+                } else if (rho > 0.98) {
+                    wait = yMax * 2; 
+                }
+                if (wait > yMax) wait = yMax;
+                curveData.push({x: i, y: wait});
+            }
+            
+            let currentWait = 0;
+            if (util < 0.98) {
+                currentWait = v * (Math.pow(util, exponent) / (capacity * (1 - util))) * serviceT;
+            } else {
+                currentWait = yMax * 2; 
+            }
+            if (currentWait > yMax) currentWait = yMax;
+
+            kingmanChart.data.datasets[0].data = curveData;
+            kingmanChart.data.datasets[1].data = [{x: Math.min(util * 100, 99), y: currentWait}];
+            kingmanChart.update();
+        }
+
+        function generateRandomTime(mean, variability) {
+            let rand = Math.random();
+            if (rand === 0) rand = 0.0001; 
+            const modifier = (1 - variability) + variability * (-Math.log(rand));
+            return mean * modifier;
+        }
+
+        arrivalRateInput.addEventListener('input', updateUIAndChart);
+        serviceTimeInput.addEventListener('input', updateUIAndChart);
+        variabilityInput.addEventListener('input', updateUIAndChart);
+        unitScale.addEventListener('change', updateUIAndChart);
+
+        toggleBtn.addEventListener('click', () => {
+            isRunning = !isRunning;
+            toggleBtn.textContent = isRunning ? '⏸ Pause Simulation' : '▶ Start Simulation';
+            toggleBtn.className = isRunning 
+                ? 'bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg font-medium shadow-sm transition-colors' 
+                : 'bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium shadow-sm transition-colors';
+            
+            if (isRunning) {
+                lastTick = performance.now();
+                simulationLoop();
+            }
+        });
+
+        function simulationLoop() {
+            if (!isRunning) return;
+
+            const now = performance.now();
+            const deltaMs = now - lastTick;
+            const dt = Math.min(deltaMs / 1000, 0.1); 
+            lastTick = now;
+
+            const lambda = parseFloat(arrivalRateInput.value);
+            const serviceT = parseFloat(serviceTimeInput.value);
+            const v = parseFloat(variabilityInput.value);
+
+            timeUntilNextArrival -= dt;
+            while (timeUntilNextArrival <= 0) {
+                queueLength++;
+                timeUntilNextArrival += generateRandomTime(1 / lambda, v);
+            }
+
+            processingItems = processingItems.filter(item => {
+                item.timeRemaining -= dt;
+                return item.timeRemaining > 0;
+            });
+
+            while (queueLength > 0 && processingItems.length < capacity) {
+                queueLength--;
+                processingItems.push({
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    timeRemaining: generateRandomTime(serviceT, v)
+                });
+            }
+
+            updateVisuals(serviceT);
+            animationFrameId = requestAnimationFrame(simulationLoop);
+        }
+
+        function updateVisuals(serviceT) {
+            const unit = unitScale.value;
+            let timeUnitLabel = 's';
+            if (unit === 'hours') timeUnitLabel = 'h';
+            else if (unit === 'days') timeUnitLabel = 'd';
+
+            for (let i = 0; i < capacity; i++) {
+                const cell = document.getElementById(`cell-${i}`);
+                if (i < processingItems.length) {
+                    const item = processingItems[i];
+                    cell.className = `box-item ${item.color}`;
+                } else {
+                    cell.className = `box-item bg-slate-100`;
+                }
+            }
+            processingCountLabel.textContent = `${processingItems.length} / 20`;
+            queueCountLabel.textContent = `${queueLength} Patients`;
+            
+            const renderLimit = Math.min(queueLength, 200);
+            const currentNodes = queueContainer.children.length;
+            
+            if (currentNodes < renderLimit) {
+                for (let i = currentNodes; i < renderLimit; i++) {
+                    const qBlock = document.createElement('div');
+                    qBlock.className = 'box-item queue-item bg-red-500';
+                    queueContainer.appendChild(qBlock);
+                }
+            } else if (currentNodes > renderLimit) {
+                for (let i = currentNodes - 1; i >= renderLimit; i--) {
+                    queueContainer.removeChild(queueContainer.children[i]);
+                }
+            }
+
+            const clearRate = capacity / serviceT; 
+            const estimatedWait = queueLength / clearRate; 
+            const totalTimeInSystem = estimatedWait + serviceT;
+
+            timeThroughSystemDisplay.textContent = totalTimeInSystem.toFixed(1) + timeUnitLabel;
+            timeDialSub.textContent = `Service Time (${serviceT.toFixed(1)}${timeUnitLabel}) + Queue Wait Time`;
+
+            if (totalTimeInSystem <= serviceT * 1.5) {
+                timeDialContainer.className = "bg-slate-900 p-5 rounded-lg text-center border-b-4 border-emerald-500 transition-all duration-300";
+                timeThroughSystemDisplay.className = "text-5xl font-black font-mono text-white transition-colors";
+            } else if (totalTimeInSystem <= serviceT * 3) {
+                timeDialContainer.className = "bg-slate-900 p-5 rounded-lg text-center border-b-4 border-orange-500 transition-all duration-300";
+                timeThroughSystemDisplay.className = "text-5xl font-black font-mono text-orange-400 transition-colors";
+            } else {
+                timeDialContainer.className = "bg-slate-900 p-5 rounded-lg text-center border-b-4 border-red-600 transition-all duration-300 shadow-[0_0_15px_rgba(220,38,38,0.3)]";
+                timeThroughSystemDisplay.className = "text-5xl font-black font-mono text-red-500 transition-colors";
+            }
+        }
+
+        updateUIAndChart();
+    </script>
+</body>
+</html>
