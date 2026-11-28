@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hospital Bed Flow Simulator - V7</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .bed-grid {
+            display: grid;
+            grid-template-columns: repeat(20, minmax(0, 1fr));
+            gap: 4px;
+        }
+        .bed {
+            width: 100%;
+            padding-bottom: 100%;
+            border-radius: 2px;
+            background-color: #e5e7eb;
+            position: relative;
+            transition: background-color 0.3s ease, transform 0.2s;
+        }
+        .bed.harry { background-color: #22c55e; } 
+        .bed.margaret { background-color: #eab308; } 
+        .bed.ina { background-color: #ef4444; } 
+        .bed.surge-empty { background-color: #cbd5e1; border: 1px dashed #64748b; } 
+        
+        @keyframes urgent-flash {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(1.1); box-shadow: 0 0 15px rgba(220, 38, 38, 0.8); }
+        }
+        .animate-urgent-flash {
+            animation: urgent-flash 0.8s ease-in-out infinite;
+        }
+
+        /* Auto-Surge Flash Effect */
+        @keyframes demand-surge {
+            0%, 100% { background-color: transparent; transform: scale(1); box-shadow: none; }
+            25%, 75% { background-color: #fef2f2; transform: scale(1.03); box-shadow: 0 0 20px rgba(239, 68, 68, 0.4); outline: 2px solid #ef4444; }
+        }
+        .animate-demand-surge {
+            animation: demand-surge 1.2s ease-in-out 2;
+            border-radius: 0.5rem;
+            padding: 0.5rem;
+            margin: -0.5rem;
+            z-index: 10;
+            position: relative;
+        }
+
+        .toggle-checkbox:checked {
+            right: 0;
+            border-color: #3b82f6;
+        }
+        .toggle-checkbox:checked + .toggle-label {
+            background-color: #3b82f6;
+        }
+        .toggle-checkbox-green:checked { border-color: #10b981; }
+        .toggle-checkbox-green:checked + .toggle-label { background-color: #10b981; }
+        
+        .emoji-row {
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.2);
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 p-4 lg:p-6 min-h-screen">
+
+    <div class="max-w-7xl mx-auto space-y-6">
+        
+        <header id="main-header" class="flex flex-wrap justify-between items-center bg-white p-4 rounded-lg shadow-sm border border-slate-200 transition-colors duration-300 gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-slate-900">Hospital Flow Simulator</h1>
+                <p class="text-sm text-slate-500">Dynamic Capacity | Auto-Surge | Clinical Risk</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-6">
+                <div id="capacity-warning" class="hidden flex items-center space-x-2 bg-red-100 text-red-800 px-3 py-1.5 rounded-full border border-red-300">
+                    <div class="w-3 h-3 rounded-full bg-red-600 animate-urgent-flash"></div>
+                    <span class="text-xs font-bold uppercase tracking-wider">Capacity Exceeded</span>
+                </div>
+
+                <div class="text-right">
+                    <div class="text-sm font-semibold text-slate-500 uppercase tracking-wider">Day</div>
+                    <div class="text-2xl font-mono font-bold" id="day-counter">0</div>
+                </div>
+                <div class="text-right">
+                    <div class="text-sm font-semibold text-slate-500 uppercase tracking-wider">Capacity</div>
+                    <div class="text-2xl font-mono font-bold" id="occupancy-counter">0/200</div>
+                </div>
+                <div class="text-right bg-slate-50 px-3 py-1 rounded border border-slate-200">
+                    <div class="text-sm font-semibold text-slate-500 uppercase tracking-wider">Financial Loss</div>
+                    <div class="text-2xl font-mono font-bold text-slate-800" id="loss-counter">£0</div>
+                </div>
+                <div class="text-right bg-slate-900 px-3 py-1 rounded border border-slate-700">
+                    <div class="text-sm font-semibold text-slate-400 uppercase tracking-wider">Avoidable Deaths</div>
+                    <div class="text-2xl font-mono font-bold text-red-500" id="death-counter">0</div>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Controls Panel -->
+            <div class="lg:col-span-4 space-y-6">
+                
+                <!-- Core Controls -->
+                <div class="bg-white p-5 rounded-lg shadow-sm border border-slate-200 space-y-5">
+                    <div class="flex justify-between items-center">
+                        <h2 class="text-lg font-bold">Simulation Controls</h2>
+                        <div class="space-x-2">
+                            <button id="btn-play" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-sm font-semibold transition-colors">Play</button>
+                            <button id="btn-pause" class="bg-slate-500 hover:bg-slate-600 text-white px-3 py-1 rounded text-sm font-semibold transition-colors hidden">Pause</button>
+                            <button id="btn-reset" class="bg-red-100 hover:bg-red-200 text-red-700 px-3 py-1 rounded text-sm font-semibold transition-colors">Reset</button>
+                        </div>
+                    </div>
+
+                    <!-- Daily Admission Demand -->
+                    <div id="demand-container" class="space-y-3 transition-colors duration-300">
+                        <h3 class="text-sm font-semibold text-slate-500 uppercase border-b pb-1">Admission Demand (Per Day)</h3>
+                        <div>
+                            <label class="flex justify-between text-sm font-medium text-green-700">
+                                <span>Harry</span>
+                                <span id="val-harry">2.0 / day</span>
+                            </label>
+                            <input type="range" id="slider-harry" min="0" max="40" step="0.5" value="2" class="w-full h-2 bg-green-200 rounded-lg appearance-none cursor-pointer accent-green-600 mt-1 transition-all">
+                        </div>
+                        <div>
+                            <label class="flex justify-between text-sm font-medium text-yellow-700">
+                                <span>Margaret</span>
+                                <span id="val-margaret">1.0 / day</span>
+                            </label>
+                            <input type="range" id="slider-margaret" min="0" max="20" step="0.5" value="1" class="w-full h-2 bg-yellow-200 rounded-lg appearance-none cursor-pointer accent-yellow-500 mt-1 transition-all">
+                        </div>
+                        <div>
+                            <label class="flex justify-between text-sm font-medium text-red-700">
+                                <span>INA</span>
+                                <span id="val-ina">0.5 / day</span>
+                            </label>
+                            <input type="range" id="slider-ina" min="0" max="20" step="0.5" value="0.5" class="w-full h-2 bg-red-200 rounded-lg appearance-none cursor-pointer accent-red-600 mt-1 transition-all">
+                        </div>
+                    </div>
+                    
+                    <!-- Dynamic Length of Stay -->
+                    <div class="space-y-3 pt-2">
+                        <h3 class="text-sm font-semibold text-slate-500 uppercase border-b pb-1">Base Length of Stay (Days)</h3>
+                        <div>
+                            <label class="flex justify-between text-xs font-medium text-green-700">
+                                <span>Harry Target</span>
+                                <span id="val-los-harry">3 days</span>
+                            </label>
+                            <input type="range" id="slider-los-harry" min="1" max="10" step="1" value="3" class="w-full h-2 bg-green-200 rounded-lg appearance-none cursor-pointer accent-green-600 mt-1">
+                        </div>
+                        <div>
+                            <label class="flex justify-between text-xs font-medium text-yellow-700">
+                                <span>Margaret Target</span>
+                                <span id="val-los-margaret">14 days</span>
+                            </label>
+                            <input type="range" id="slider-los-margaret" min="1" max="30" step="1" value="14" class="w-full h-2 bg-yellow-200 rounded-lg appearance-none cursor-pointer accent-yellow-500 mt-1">
+                        </div>
+                        <div>
+                            <label class="flex justify-between text-xs font-medium text-red-700">
+                                <span>INA Target</span>
+                                <span id="val-los-ina">75 days</span>
+                            </label>
+                            <input type="range" id="slider-los-ina" min="10" max="150" step="1" value="75" class="w-full h-2 bg-red-200 rounded-lg appearance-none cursor-pointer accent-red-600 mt-1">
+                        </div>
+                    </div>
+
+                    <div class="space-y-3 pt-2">
+                        <h3 class="text-sm font-semibold text-slate-500 uppercase border-b pb-1">Financial Metrics</h3>
+                        <div>
+                            <label class="flex justify-between text-sm font-medium text-slate-700">
+                                <span>Cost per Red Bed</span>
+                                <span id="val-cost">£400 / day</span>
+                            </label>
+                            <input type="range" id="slider-cost" min="300" max="650" step="10" value="400" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-600 mt-1">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="flex justify-between text-sm font-medium text-slate-700">
+                            <span>Simulation Speed</span>
+                            <span id="val-speed">Fast</span>
+                        </label>
+                        <input type="range" id="slider-speed" min="10" max="1000" step="10" value="50" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-600 mt-1" dir="rtl">
+                    </div>
+                </div>
+
+                <!-- Escalation & Surge Interventions -->
+                <div class="bg-rose-50 p-5 rounded-lg shadow-sm border border-rose-200 space-y-5">
+                    <h2 class="text-lg font-bold text-rose-900 border-b border-rose-200 pb-2">Escalation Actions</h2>
+                    
+                    <!-- Systemic Interventions -->
+                    <div class="space-y-3 bg-white p-3 rounded border border-rose-100 shadow-sm">
+                        <h3 class="text-xs font-bold text-emerald-700 uppercase tracking-wider">System Flow (Reduces Stay)</h3>
+                        
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-sm font-medium text-slate-800">Increase POC & NH Capacity<br><span class="text-xs font-normal text-slate-500">Halves INA target stay</span></span>
+                            <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+                                <input type="checkbox" id="toggle-poc" class="toggle-checkbox toggle-checkbox-green absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                <label for="toggle-poc" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                            </div>
+                        </label>
+
+                        <label class="flex items-center justify-between cursor-pointer border-t pt-2 mt-2 border-slate-100">
+                            <span class="text-sm font-medium text-slate-800">Major Community Care<br><span class="text-xs font-normal text-slate-500">Reduces INA stay by 1/4 (25%)</span></span>
+                            <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+                                <input type="checkbox" id="toggle-major-comm" class="toggle-checkbox toggle-checkbox-green absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                <label for="toggle-major-comm" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                            </div>
+                        </label>
+
+                        <label class="flex items-center justify-between cursor-pointer border-t pt-2 mt-2 border-slate-100">
+                            <span class="text-sm font-medium text-slate-800">Frailty Team Active<br><span class="text-xs font-normal text-slate-500">Reduces Margaret by 1/4, INA by 1/10</span></span>
+                            <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+                                <input type="checkbox" id="toggle-frailty" class="toggle-checkbox toggle-checkbox-green absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                <label for="toggle-frailty" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                            </div>
+                        </label>
+                    </div>
+
+                    <div class="space-y-3">
+                        <h3 class="text-xs font-bold text-rose-700 uppercase tracking-wider">Internal Surge (Increases Harm)</h3>
+                        
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-sm font-medium text-slate-800">Queue in A&E (+20 Beds)</span>
+                            <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+                                <input type="checkbox" id="toggle-ae" class="toggle-checkbox absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                <label for="toggle-ae" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                            </div>
+                        </label>
+
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-sm font-medium text-slate-800">Risk Assessed Beds (+20 Beds)</span>
+                            <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+                                <input type="checkbox" id="toggle-risk" class="toggle-checkbox absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                <label for="toggle-risk" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                            </div>
+                        </label>
+
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-sm font-medium text-slate-800">Cancel Electives (+20 Beds) <br><span class="text-xs font-normal text-slate-500">Frees nurses to support flow</span></span>
+                            <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+                                <input type="checkbox" id="toggle-elective" class="toggle-checkbox absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                <label for="toggle-elective" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                            </div>
+                        </label>
+                    </div>
+
+                    <div class="space-y-3 pt-3 border-t border-rose-200">
+                        <h3 class="text-xs font-bold text-emerald-700 uppercase tracking-wider">External Discharge</h3>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button id="btn-comm-1" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 py-2 rounded text-xs font-bold shadow-sm transition-all">
+                                Open Comm. Ward 1<br><span class="font-normal opacity-75">-24 Red Beds</span>
+                            </button>
+                            <button id="btn-comm-2" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 py-2 rounded text-xs font-bold shadow-sm transition-all">
+                                Open Comm. Ward 2<br><span class="font-normal opacity-75">-24 Red Beds</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Visualization Panel -->
+            <div class="lg:col-span-8 space-y-6">
+                <!-- Chart -->
+                <div class="bg-white p-5 rounded-lg shadow-sm border border-slate-200">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-lg font-bold">Occupancy Trends</h2>
+                        <span class="text-sm font-medium text-rose-600 bg-rose-50 px-2 py-1 rounded" id="harm-counter-label">System Harm Index: 0</span>
+                    </div>
+                    <div class="h-64">
+                        <canvas id="occupancyChart"></canvas>
+                    </div>
+                </div>
+                
+                <!-- Bed Grid Area -->
+                <div class="bg-white p-5 rounded-lg shadow-sm border border-slate-200">
+                    
+                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-2 gap-4">
+                        <div>
+                            <h2 class="text-lg font-bold">Ward Map</h2>
+                            <span class="text-sm text-slate-500 font-medium" id="grid-capacity-label">Base Capacity: 200</span>
+                        </div>
+                        
+                        <div class="flex flex-col items-end gap-2">
+                            <!-- Percentage Breakdown -->
+                            <div id="perc-display" class="hidden text-sm font-bold bg-slate-50 px-3 py-1 rounded border border-slate-200 flex space-x-3">
+                                <span class="text-slate-500">Empty: <span id="perc-e">0</span>%</span>
+                                <span class="text-green-600">H: <span id="perc-h">0</span>%</span>
+                                <span class="text-yellow-600">M: <span id="perc-m">0</span>%</span>
+                                <span class="text-red-600">INA: <span id="perc-i">0</span>%</span>
+                            </div>
+
+                            <label class="flex items-center cursor-pointer bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition-colors border border-slate-300">
+                                <span class="text-sm font-bold text-slate-700 mr-3">Group By Category</span>
+                                <div class="relative inline-block w-10 align-middle select-none transition duration-200 ease-in">
+                                    <input type="checkbox" id="toggle-group" class="toggle-checkbox absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
+                                    <label for="toggle-group" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-300 cursor-pointer"></label>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+                    
+                    <!-- Incident Rows Container -->
+                    <div class="space-y-1 mb-2">
+                        <div id="ambulance-queue" class="text-xl h-8 flex items-center emoji-row"></div>
+                        <div id="death-queue" class="text-xl h-8 flex items-center emoji-row"></div>
+                    </div>
+                    
+                    <!-- Grid -->
+                    <div class="bed-grid" id="bed-grid">
+                        <!-- Beds generated via JS -->
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        const MAX_DAYS = 1460; 
+        const BASE_CAPACITY = 200;
+        let currentCapacity = 200;
+        
+        let beds = Array(BASE_CAPACITY).fill(null);
+        let currentDay = 0;
+        let isRunning = false;
+        let intervalId = null;
+        let capacityExceededToday = false;
+        let currentHarm = 0;
+        let totalFinancialLoss = 0;
+        
+        let ambulanceCount = 0;
+        let cumulativeAmbulanceDays = 0;
+        let excessDeaths = 0;
+        
+        // Auto-surge logic trackers
+        let autoSurgeCount = 0;
+        let isFlowMaxed = false;
+
+        // Toggles
+        let surgeAE = false;
+        let surgeRisk = false;
+        let surgeElective = false;
+        let surgePOC = false;
+        let surgeMajorComm = false;
+        let surgeFrailty = false;
+        let viewGrouped = false;
+
+        // Stats tracking
+        let history = {
+            labels: [],
+            harry: [],
+            margaret: [],
+            ina: [],
+            total: []
+        };
+
+        // DOM Elements
+        const gridEl = document.getElementById('bed-grid');
+        const dayCounter = document.getElementById('day-counter');
+        const occCounter = document.getElementById('occupancy-counter');
+        const harmCounterLabel = document.getElementById('harm-counter-label');
+        const lossCounter = document.getElementById('loss-counter');
+        const deathCounter = document.getElementById('death-counter');
+        
+        const warningLight = document.getElementById('capacity-warning');
+        const mainHeader = document.getElementById('main-header');
+        const gridCapLabel = document.getElementById('grid-capacity-label');
+        
+        const ambulanceEl = document.getElementById('ambulance-queue');
+        const deathEl = document.getElementById('death-queue');
+        const demandContainer = document.getElementById('demand-container');
+        
+        const btnPlay = document.getElementById('btn-play');
+        const btnPause = document.getElementById('btn-pause');
+        const btnReset = document.getElementById('btn-reset');
+        
+        const toggleAE = document.getElementById('toggle-ae');
+        const toggleRisk = document.getElementById('toggle-risk');
+        const toggleElective = document.getElementById('toggle-elective');
+        
+        const togglePOC = document.getElementById('toggle-poc');
+        const toggleMajorComm = document.getElementById('toggle-major-comm');
+        const toggleFrailty = document.getElementById('toggle-frailty');
+        const toggleGroup = document.getElementById('toggle-group');
+        
+        const btnComm1 = document.getElementById('btn-comm-1');
+        const btnComm2 = document.getElementById('btn-comm-2');
+
+        // Sliders - Demand
+        const sHarry = document.getElementById('slider-harry');
+        const sMargaret = document.getElementById('slider-margaret');
+        const sIna = document.getElementById('slider-ina');
+        
+        // Sliders - LOS
+        const sLosHarry = document.getElementById('slider-los-harry');
+        const sLosMargaret = document.getElementById('slider-los-margaret');
+        const sLosIna = document.getElementById('slider-los-ina');
+
+        // Sliders - Other
+        const sSpeed = document.getElementById('slider-speed');
+        const sCost = document.getElementById('slider-cost');
+
+        // Value Displays
+        const vHarry = document.getElementById('val-harry');
+        const vMargaret = document.getElementById('val-margaret');
+        const vIna = document.getElementById('val-ina');
+        const vLosHarry = document.getElementById('val-los-harry');
+        const vLosMargaret = document.getElementById('val-los-margaret');
+        const vLosIna = document.getElementById('val-los-ina');
+        const vSpeed = document.getElementById('val-speed');
+        const vCost = document.getElementById('val-cost');
+        
+        const percDisplay = document.getElementById('perc-display');
+        const percH = document.getElementById('perc-h');
+        const percM = document.getElementById('perc-m');
+        const percI = document.getElementById('perc-i');
+        const percE = document.getElementById('perc-e');
+
+        // Initialize Chart
+        const ctx = document.getElementById('occupancyChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: history.labels,
+                datasets: [
+                    { label: 'Harry', borderColor: '#22c55e', backgroundColor: 'rgba(34, 197, 94, 0.1)', data: history.harry, fill: true, pointRadius: 0, borderWidth: 1.5 },
+                    { label: 'Margaret', borderColor: '#eab308', backgroundColor: 'rgba(234, 179, 8, 0.1)', data: history.margaret, fill: true, pointRadius: 0, borderWidth: 1.5 },
+                    { label: 'INA', borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.1)', data: history.ina, fill: true, pointRadius: 0, borderWidth: 1.5 },
+                    { label: 'Total Occupancy', borderColor: '#64748b', borderDash: [5, 5], data: history.total, fill: false, pointRadius: 0, borderWidth: 2 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    y: { min: 0, max: 260, title: { display: true, text: 'Beds Occupied' } },
+                    x: { title: { display: true, text: 'Days' } }
+                }
+            }
+        });
+
+        // Event Listeners - Demand
+        sHarry.addEventListener('input', e => vHarry.innerText = `${e.target.value} / day`);
+        sMargaret.addEventListener('input', e => vMargaret.innerText = `${e.target.value} / day`);
+        sIna.addEventListener('input', e => vIna.innerText = `${e.target.value} / day`);
+        
+        // Helper to display Effective Target LOS
+        function updateEffectiveTargetsDisplay() {
+            let baseM = parseInt(sLosMargaret.value);
+            let effM = baseM;
+            if (surgeFrailty) effM *= 0.75;
+            
+            let baseI = parseInt(sLosIna.value);
+            let effI = baseI;
+            if (surgePOC) effI *= 0.5;
+            if (surgeMajorComm) effI *= 0.75;
+            if (surgeFrailty) effI *= 0.9;
+
+            vLosMargaret.innerText = `${baseM} days` + (baseM !== effM ? ` (Target: ${effM.toFixed(1)})` : '');
+            vLosIna.innerText = `${baseI} days` + (baseI !== effI ? ` (Target: ${effI.toFixed(1)})` : '');
+        }
+
+        // Event Listeners - LOS
+        sLosHarry.addEventListener('input', e => vLosHarry.innerText = `${e.target.value} days`);
+        sLosMargaret.addEventListener('input', updateEffectiveTargetsDisplay);
+        sLosIna.addEventListener('input', updateEffectiveTargetsDisplay);
+        
+        sCost.addEventListener('input', e => vCost.innerText = `£${e.target.value} / day`);
+        sSpeed.addEventListener('input', e => {
+            let val = parseInt(e.target.value);
+            vSpeed.innerText = val < 50 ? 'Very Fast' : (val < 200 ? 'Fast' : 'Slow');
+            if(isRunning) { pauseSim(); playSim(); }
+        });
+        
+        toggleGroup.addEventListener('change', e => {
+            viewGrouped = e.target.checked;
+            if(viewGrouped) percDisplay.classList.remove('hidden');
+            else percDisplay.classList.add('hidden');
+            renderGrid();
+        });
+        
+        togglePOC.addEventListener('change', e => { surgePOC = e.target.checked; updateEffectiveTargetsDisplay(); });
+        toggleMajorComm.addEventListener('change', e => { surgeMajorComm = e.target.checked; updateEffectiveTargetsDisplay(); });
+        toggleFrailty.addEventListener('change', e => { surgeFrailty = e.target.checked; updateEffectiveTargetsDisplay(); });
+
+        btnPlay.addEventListener('click', playSim);
+        btnPause.addEventListener('click', pauseSim);
+        btnReset.addEventListener('click', resetSim);
+
+        // Surge Toggles Logic
+        function updateCapacity() {
+            surgeAE = toggleAE.checked;
+            surgeRisk = toggleRisk.checked;
+            surgeElective = toggleElective.checked;
+            
+            let newCap = BASE_CAPACITY + (surgeAE ? 20 : 0) + (surgeRisk ? 20 : 0) + (surgeElective ? 20 : 0);
+            
+            if (newCap > currentCapacity) {
+                while(beds.length < newCap) beds.push(null);
+            } else if (newCap < currentCapacity) {
+                beds = beds.slice(0, newCap);
+            }
+            
+            currentCapacity = newCap;
+            gridCapLabel.innerText = `Active Capacity: ${currentCapacity}`;
+            updateUI();
+        }
+
+        toggleAE.addEventListener('change', updateCapacity);
+        toggleRisk.addEventListener('change', updateCapacity);
+        toggleElective.addEventListener('change', updateCapacity);
+
+        // Community Discharge Logic
+        function dischargeToCommunity(btn) {
+            let removed = 0;
+            for(let i = beds.length - 1; i >= 0; i--) {
+                if(beds[i] && beds[i].type === 'ina') {
+                    beds[i] = null;
+                    removed++;
+                    if(removed >= 24) break;
+                }
+            }
+            btn.disabled = true;
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+            updateUI();
+        }
+
+        btnComm1.addEventListener('click', () => dischargeToCommunity(btnComm1));
+        btnComm2.addEventListener('click', () => dischargeToCommunity(btnComm2));
+
+        class Patient {
+            constructor(type) {
+                this.type = type;
+                this.daysAdmitted = 0;
+            }
+        }
+
+        function poissonRandomNumber(lambda) {
+            let L = Math.exp(-lambda), k = 0, p = 1;
+            do { k++; p *= Math.random(); } while (p > L);
+            return k - 1;
+        }
+
+        function triggerDemandSurge() {
+            isFlowMaxed = true;
+            autoSurgeCount++;
+            
+            sHarry.value = Math.min(40, parseFloat(sHarry.value) + 4);
+            sMargaret.value = Math.min(20, parseFloat(sMargaret.value) + 2);
+            sIna.value = Math.min(20, parseFloat(sIna.value) + 1);
+            
+            vHarry.innerText = `${sHarry.value} / day`;
+            vMargaret.innerText = `${sMargaret.value} / day`;
+            vIna.innerText = `${sIna.value} / day`;
+
+            demandContainer.classList.remove('animate-demand-surge'); 
+            void demandContainer.offsetWidth; 
+            demandContainer.classList.add('animate-demand-surge');
+        }
+
+        function tickDay() {
+            if (currentDay >= MAX_DAYS) {
+                pauseSim();
+                alert("4-Year Simulation Complete");
+                return;
+            }
+
+            currentDay++;
+            capacityExceededToday = false;
+
+            let targetLosHarry = parseFloat(sLosHarry.value);
+            let targetLosMargaret = parseFloat(sLosMargaret.value);
+            let targetLosIna = parseFloat(sLosIna.value);
+
+            let currentInas = beds.filter(b => b && b.type === 'ina').length;
+            let inaProportion = currentInas / currentCapacity;
+            
+            let costPerBed = parseInt(sCost.value);
+            totalFinancialLoss += (currentInas * costPerBed);
+            
+            let congestionMultiplier = 1.0;
+            if (inaProportion > 0.25) {
+                congestionMultiplier = 1 + ((inaProportion - 0.25) * 1.5); 
+            }
+            if (surgeElective) {
+                congestionMultiplier = Math.max(1.0, congestionMultiplier - 0.25);
+            }
+
+            // Discharges
+            for (let i = 0; i < currentCapacity; i++) {
+                if (beds[i] !== null) {
+                    beds[i].daysAdmitted++;
+                    
+                    let adjustedTarget = 0;
+                    if (beds[i].type === 'harry') {
+                        adjustedTarget = targetLosHarry * congestionMultiplier;
+                    } else if (beds[i].type === 'margaret') {
+                        adjustedTarget = targetLosMargaret * congestionMultiplier;
+                        if (surgeFrailty) adjustedTarget *= 0.75; 
+                    } else if (beds[i].type === 'ina') {
+                        adjustedTarget = targetLosIna;
+                        if (surgePOC) adjustedTarget *= 0.5; 
+                        if (surgeMajorComm) adjustedTarget *= 0.75; 
+                        if (surgeFrailty) adjustedTarget *= 0.90; 
+                    }
+
+                    if (beds[i].daysAdmitted >= adjustedTarget + (Math.random() * 2 - 1)) {
+                        beds[i] = null; 
+                    }
+                }
+            }
+
+            // Admissions
+            let demandHarry = poissonRandomNumber(parseFloat(sHarry.value));
+            let demandMargaret = poissonRandomNumber(parseFloat(sMargaret.value));
+            let demandIna = poissonRandomNumber(parseFloat(sIna.value));
+
+            let admissions = [];
+            for(let i=0; i<demandHarry; i++) admissions.push(new Patient('harry'));
+            for(let i=0; i<demandMargaret; i++) admissions.push(new Patient('margaret'));
+            for(let i=0; i<demandIna; i++) admissions.push(new Patient('ina'));
+
+            admissions.sort(() => Math.random() - 0.5);
+
+            let emptyBedIndices = beds.map((b, i) => b === null ? i : null).filter(i => i !== null);
+            while (admissions.length > 0 && emptyBedIndices.length > 0) {
+                let p = admissions.pop();
+                let bIdx = emptyBedIndices.pop();
+                beds[bIdx] = p;
+            }
+            
+            let totalOcc = beds.filter(b => b !== null).length;
+
+            if (admissions.length > 0) {
+                capacityExceededToday = true;
+                ambulanceCount = Math.min(20, ambulanceCount + 1);
+            } else {
+                ambulanceCount = Math.max(0, ambulanceCount - 1);
+            }
+
+            // Avoidable Deaths Logic (1 death per 50 ambulance-days)
+            cumulativeAmbulanceDays += ambulanceCount;
+            while (cumulativeAmbulanceDays >= 50) {
+                excessDeaths++;
+                cumulativeAmbulanceDays -= 50;
+            }
+
+            // Auto-Surge Logic
+            if (capacityExceededToday && autoSurgeCount < 2) {
+                if (!isFlowMaxed) triggerDemandSurge();
+            } else if (!capacityExceededToday && totalOcc < currentCapacity * 0.9) {
+                isFlowMaxed = false; 
+            }
+
+            // Harm Index
+            currentHarm = 0;
+            if (surgeAE) currentHarm += 45; 
+            if (surgeRisk) currentHarm += 25; 
+            if (surgeElective) currentHarm += 15; 
+            if (totalOcc >= BASE_CAPACITY && !surgeAE && !surgeRisk && !surgeElective) {
+                 if(totalOcc === BASE_CAPACITY) currentHarm += 10;
+            }
+            if (capacityExceededToday) currentHarm += 30;
+            currentHarm += (ambulanceCount * 5); 
+            currentHarm = Math.min(100, currentHarm);
+
+            updateUI();
+        }
+
+        function renderGrid() {
+            gridEl.innerHTML = ''; 
+            let renderArray = [...beds];
+            
+            let empties = renderArray.filter(b => b === null);
+            let harrys = renderArray.filter(b => b && b.type === 'harry');
+            let margarets = renderArray.filter(b => b && b.type === 'margaret');
+            let inas = renderArray.filter(b => b && b.type === 'ina');
+
+            if (viewGrouped) {
+                renderArray = [...empties, ...harrys, ...margarets, ...inas];
+            }
+
+            if (viewGrouped) {
+                percE.innerText = Math.round((empties.length / currentCapacity) * 100);
+                percH.innerText = Math.round((harrys.length / currentCapacity) * 100);
+                percM.innerText = Math.round((margarets.length / currentCapacity) * 100);
+                percI.innerText = Math.round((inas.length / currentCapacity) * 100);
+            }
+
+            for (let i = 0; i < currentCapacity; i++) {
+                let div = document.createElement('div');
+                div.className = 'bed';
+                
+                let b = renderArray[i];
+                if (b) {
+                    div.classList.add(b.type);
+                } else if (!viewGrouped && i >= BASE_CAPACITY) {
+                    div.classList.add('surge-empty');
+                } else if (viewGrouped && i < empties.length - (BASE_CAPACITY - (currentCapacity - empties.length))) {
+                    if (currentCapacity > BASE_CAPACITY && i < (currentCapacity - BASE_CAPACITY)) {
+                        div.classList.add('surge-empty');
+                    }
+                }
+                gridEl.appendChild(div);
+            }
+        }
+
+        let totalOcc = 0; 
+
+        function updateUI() {
+            let counts = { harry: 0, margaret: 0, ina: 0 };
+            for (let i = 0; i < currentCapacity; i++) {
+                if (beds[i]) counts[beds[i].type]++;
+            }
+            totalOcc = counts.harry + counts.margaret + counts.ina;
+
+            renderGrid();
+            
+            // Updates
+            dayCounter.innerText = currentDay;
+            occCounter.innerText = `${totalOcc}/${currentCapacity}`;
+            harmCounterLabel.innerText = `System Harm Index: ${currentHarm}`;
+            lossCounter.innerText = `£${totalFinancialLoss.toLocaleString()}`;
+            deathCounter.innerText = excessDeaths;
+            
+            ambulanceEl.innerText = '🚑'.repeat(ambulanceCount);
+            // Cap visible skulls at 30 to prevent UI breaking, but counter stays accurate
+            deathEl.innerText = '☠️'.repeat(Math.min(excessDeaths, 30));
+
+            if (capacityExceededToday) {
+                occCounter.className = 'text-2xl font-mono font-bold text-red-600';
+                warningLight.classList.remove('hidden');
+                mainHeader.classList.add('border-red-300', 'bg-red-50');
+            } else {
+                warningLight.classList.add('hidden');
+                mainHeader.classList.remove('border-red-300', 'bg-red-50');
+                if (totalOcc >= currentCapacity - 5) occCounter.className = 'text-2xl font-mono font-bold text-red-500';
+                else if (totalOcc > BASE_CAPACITY - 20) occCounter.className = 'text-2xl font-mono font-bold text-yellow-600';
+                else occCounter.className = 'text-2xl font-mono font-bold text-slate-900';
+            }
+
+            if (currentDay % 5 === 0 || currentDay === 1 || currentDay === 0) {
+                history.labels.push(currentDay);
+                history.harry.push(counts.harry);
+                history.margaret.push(counts.margaret);
+                history.ina.push(counts.ina);
+                history.total.push(totalOcc);
+                chart.update();
+            }
+        }
+
+        function playSim() {
+            if(isRunning) return;
+            isRunning = true;
+            btnPlay.classList.add('hidden');
+            btnPause.classList.remove('hidden');
+            let speed = parseInt(sSpeed.value);
+            intervalId = setInterval(tickDay, speed);
+        }
+
+        function pauseSim() {
+            isRunning = false;
+            btnPause.classList.add('hidden');
+            btnPlay.classList.remove('hidden');
+            clearInterval(intervalId);
+        }
+
+        function resetSim() {
+            pauseSim();
+            
+            toggleAE.checked = false;
+            toggleRisk.checked = false;
+            toggleElective.checked = false;
+            togglePOC.checked = false;
+            toggleMajorComm.checked = false;
+            toggleFrailty.checked = false;
+            
+            surgeAE = false;
+            surgeRisk = false;
+            surgeElective = false;
+            surgePOC = false;
+            surgeMajorComm = false;
+            surgeFrailty = false;
+            
+            btnComm1.disabled = false;
+            btnComm1.classList.remove('opacity-50', 'cursor-not-allowed');
+            btnComm2.disabled = false;
+            btnComm2.classList.remove('opacity-50', 'cursor-not-allowed');
+
+            currentCapacity = BASE_CAPACITY;
+            beds = Array(currentCapacity).fill(null);
+            currentDay = 0;
+            capacityExceededToday = false;
+            currentHarm = 0;
+            totalFinancialLoss = 0;
+            ambulanceCount = 0;
+            cumulativeAmbulanceDays = 0;
+            excessDeaths = 0;
+            
+            autoSurgeCount = 0;
+            isFlowMaxed = false;
+            demandContainer.classList.remove('animate-demand-surge');
+
+            sHarry.value = 2; vHarry.innerText = `2.0 / day`;
+            sMargaret.value = 1; vMargaret.innerText = `1.0 / day`;
+            sIna.value = 0.5; vIna.innerText = `0.5 / day`;
+            
+            history.labels.length = 0;
+            history.harry.length = 0;
+            history.margaret.length = 0;
+            history.ina.length = 0;
+            history.total.length = 0;
+            
+            updateEffectiveTargetsDisplay();
+            chart.update();
+            gridCapLabel.innerText = `Base Capacity: 200`;
+            updateUI();
+        }
+
+        updateEffectiveTargetsDisplay();
+        updateUI();
+
+    </script>
+</body>
+</html>
