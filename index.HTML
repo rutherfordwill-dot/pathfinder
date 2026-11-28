@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Highland Pathfinder | Master Portal</title>
+    <style>
+        :root {
+            --navy: #123047;
+            --ink: #1d2935;
+            --muted: #607080;
+            --purple: #7c3aed;
+            --bg: #f8fafc;
+            --card-bg: #ffffff;
+            --border: #e2e8f0;
+        }
+        body {
+            margin: 0;
+            font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+            background-color: var(--bg);
+            color: var(--ink);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .portal-container {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            width: 100%;
+            max-width: 650px;
+            padding: 40px;
+            box-sizing: border-box;
+        }
+        header {
+            margin-bottom: 30px;
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 20px;
+        }
+        h1 {
+            margin: 0 0 8px 0;
+            font-size: 24px;
+            color: var(--navy);
+            letter-spacing: -0.5px;
+        }
+        .subtitle {
+            font-size: 14px;
+            color: var(--muted);
+            line-height: 1.5;
+        }
+        .menu-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .menu-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 20px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            text-decoration: none;
+            color: var(--ink);
+            font-weight: 600;
+            transition: all 0.2s ease;
+        }
+        .menu-item:hover {
+            border-color: var(--purple);
+            background: #f3f0ff;
+            transform: translateY(-1px);
+        }
+        .menu-item::after {
+            content: "→";
+            color: var(--purple);
+            font-weight: bold;
+        }
+        .footer {
+            margin-top: 30px;
+            font-size: 12px;
+            color: var(--muted);
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+<script>
+    // The Master Hub PIN Gate
+    const accessCode = prompt("Highland Pathfinder Master Portal.\n\nEnter National Access Code:");
+    if (accessCode !== "SG-Flow-2026") {
+        document.body.innerHTML = "<div style='display:flex; justify-content:center; align-items:center; height:100vh; font-family:sans-serif; color:#b54848; text-align:center;'><h2>Unauthorized Access.<br><br>Please contact Dr. Will Rutherford to request clinical calibration clearance.</h2></div>";
+        throw new Error("Unauthorized");
+    }
+</script>
+
+<div class="portal-container">
+    <header>
+        <h1>Highland Pathfinder Suite</h1>
+        <div class="subtitle">Validated Policy Framework: Integrated diagnostics for Acute Flow and Market Facilitation. Select a module below to begin.</div>
+    </header>
+
+    <div class="menu-grid">
+        <!-- LINK 1 -->
+        <a href="hospital-SIM.html" class="menu-item">
+            1. Acute Hospital Flow Simulator
+        </a>
+        
+        <!-- LINK 2 -->
+        <a href="carehome.HTML" class="menu-item">
+            2. Care Home Diagnostic Matrix
+        </a>
+        
+        <!-- LINK 3 -->
+        <a href="careathome.html" class="menu-item">
+            3. Care at Home & Rural Market
+        </a>
+
+        <!-- LINK 4 -->
+        <a href="ledger.html" class="menu-item">
+            4. Bed-Day Cost Penalty Ledger
+        </a>
+        
+        <!-- TO ADD FUTURE FILES: Just copy one of the <a href> blocks above, paste it right here, and change the filename/title! -->
+    </div>
+
+    <div class="footer">
+        Architected by Dr. Will Rutherford, Clinical Lead for SDEC.<br>
+        Proprietary framework. Do not distribute without explicit authorization.
+    </div>
+</div>
+
+</body>
+</html>
